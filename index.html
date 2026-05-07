@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>文化祭くじ・管理システム</title>
+    <style>
+        body { font-family: 'Helvetica Neue', Arial, sans-serif; text-align: center; background-color: #f4f7f6; color: #333; padding: 20px; }
+        .container { background: white; max-width: 850px; margin: auto; padding: 30px; border-radius: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        h1 { color: #2c3e50; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        
+        /* 操作エリア */
+        .control-panel { display: flex; flex-wrap: wrap; justify-content: center; gap: 15px; margin-bottom: 25px; }
+        .btn { padding: 12px 24px; border: none; border-radius: 8px; font-size: 1rem; cursor: pointer; font-weight: bold; transition: 0.3s; }
+        .btn-1 { background: #3498db; color: white; }
+        .btn-2 { background: #9b59b6; color: white; }
+        .btn-3 { background: #e67e22; color: white; }
+        .btn-csv { background: #27ae60; color: white; margin-top: 20px; }
+        .btn:hover { opacity: 0.8; transform: translateY(-2px); }
+        .btn:disabled { background: #bdc3c7; transform: none; }
+
+        /* 当選表示エリア */
+        #result-container { min-height: 150px; background: #fff9c4; border-radius: 12px; padding: 15px; margin-bottom: 30px; border: 2px solid #f1c40f; }
+        .pending-card { background: white; margin: 10px 0; padding: 15px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .btn-confirm { background: #e74c3c; color: white; padding: 8px 15px; border-radius: 5px; border: none; cursor: pointer; }
+
+        /* テーブル共通 */
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; background: white; }
+        th, td { border: 1px solid #dfe6e9; padding: 12px; text-align: center; }
+        th { background: #ecf0f1; color: #7f8c8d; }
+
+        /* 履歴エリア */
+        .history-section { margin-top: 40px; text-align: left; }
+        .history-scroll { max-height: 300px; overflow-y: auto; border: 1px solid #eee; }
+        .tag { padding: 2px 8px; border-radius: 4px; font-size: 0.8rem; color: white; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎡 文化祭 縁日くじ管理</h1>
+    
+    <div class="control-panel">
+        <button class="btn btn-1" onclick="generateLottery(1)">1回券（青）</button>
+        <button class="btn btn-2" onclick="generateLottery(2)">2回券（銀）</button>
+        <button class="btn btn-3" onclick="generateLottery(3)">3回券（金）</button>
+    </div>
+
+    <div id="result-container">
+        <div id="status-msg" style="color: #7f8c8d;">チケットを受け取ってボタンを押してください</div>
+        <div id="pending-list"></div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+        <section>
+            <h3>📦 景品在庫 & 確率</h3>
+            <table id="inventoryTable">
+                <thead>
+                    <tr><th>景品名</th><th>在庫</th><th>確率</th></tr>
+                </thead>
+                <tbody id="inventoryBody"></tbody>
+            </table>
+        </section>
+
+        <section class="history-section">
+            <h3>📜 当選履歴</h3>
+            <div class="history-scroll">
+                <table id="historyTable">
+                    <thead>
+                        <tr><th>時刻</th><th>種類</th><th>当選内容</th></tr>
+                    </thead>
+                    <tbody id="historyBody"></tbody>
+                </table>
+            </div>
+            <button class="btn btn-csv" onclick="downloadCSV()">履歴をCSVで保存</button>
+        </section>
+    </div>
+</div>
+
+<script>
+    // --- 景品データ設定 ---
+    let prizes = [
+        { id: 0, name: "特賞：お菓子タワー", stock: 5, baseWeight: 10 },
+        { id: 1, name: "A賞：チョコレートBOX", stock: 15, baseWeight: 5 },
+        { id: 2, name: "B賞：スナック菓子", stock: 40, baseWeight: 2 },
+        { id: 3, name: "参加賞：キャンディ", stock: 100, baseWeight: 1 }
+    ];
+
+    let historyLog = []; // 履歴データ格納用
+
+    function updateUI() {
+        const tbody = document.getElementById('inventoryBody');
+        tbody.innerHTML = '';
+        const totalDynamicWeight = prizes.reduce((sum, p) => sum + (p.stock * p.baseWeight), 0);
+
+        prizes.forEach(p => {
+            const prob = totalDynamicWeight > 0 ? ((p.stock * p.baseWeight) / totalDynamicWeight * 100).toFixed(1) : 0;
+            tbody.innerHTML += `
+                <tr>
+                    <td>${p.name}</td>
+                    <td style="color:${p.stock < 10 ? 'red' : 'inherit'}; font-weight:bold">${p.stock}</td>
+                    <td>${prob}%</td>
+                </tr>`;
+        });
+    }
+
+    function generateLottery(ticketType) {
+        const listDiv = document.getElementById('pending-list');
+        const statusMsg = document.getElementById('status-msg');
+        statusMsg.innerText = `【${ticketType}回券】 抽選結果を表示中...`;
+
+        for (let i = 0; i < ticketType; i++) {
+            const winner = draw();
+            if (!winner) {
+                alert("全ての在庫がなくなりました！");
+                break;
+            }
+            
+            const itemDiv = document.createElement('div');
+            itemDiv.className = 'pending-card';
+            itemDiv.innerHTML = `
+                <span><strong>${winner.name}</strong></span>
+                <button class="btn-confirm" onclick="confirmAndLog(this, ${winner.id}, ${ticketType})">渡して確定</button>
+            `;
+            listDiv.appendChild(itemDiv);
+        }
+        updateUI();
+    }
+
+    function draw() {
+        const availablePrizes = prizes.filter(p => p.stock > 0);
+        if (availablePrizes.length === 0) return null;
+
+        const totalWeight = availablePrizes.reduce((sum, p) => sum + (p.stock * p.baseWeight), 0);
+        let random = Math.random() * totalWeight;
+
+        for (const p of availablePrizes) {
+            const currentWeight = p.stock * p.baseWeight;
+            if (random < currentWeight) return p;
+            random -= currentWeight;
+        }
+    }
+
+    function confirmAndLog(btnElement, prizeId, ticketType) {
+        const prize = prizes.find(p => p.id === prizeId);
+        if (prize && prize.stock > 0) {
+            // 1. 在庫減算
+            prize.stock--;
+
+            // 2. 履歴に追加
+            const now = new Date();
+            const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+            const logEntry = { time: timeStr, type: `${ticketType}回券`, name: prize.name };
+            historyLog.unshift(logEntry); // 配列の先頭に追加
+
+            // 3. 履歴テーブル更新
+            const historyBody = document.getElementById('historyBody');
+            historyBody.innerHTML = `<tr><td>${logEntry.time}</td><td>${logEntry.type}</td><td>${logEntry.name}</td></tr>` + historyBody.innerHTML;
+
+            // 4. UI更新
+            const parent = btnElement.parentElement;
+            parent.style.opacity = "0.5";
+            parent.innerHTML = `<span>✅ 済み：${prize.name}</span>`;
+            
+            const remaining = document.querySelectorAll('.btn-confirm').length;
+            if (remaining === 0) {
+                document.getElementById('status-msg').innerText = "次の方どうぞ！";
+                setTimeout(() => { document.getElementById('pending-list').innerHTML = ""; }, 1500);
+            }
+            updateUI();
+        }
+    }
+
+    function downloadCSV() {
+        if (historyLog.length === 0) return alert("履歴がありません。");
+        
+        let csvContent = "data:text/csv;charset=utf-8,時刻,券種,景品名\n";
+        historyLog.forEach(row => {
+            csvContent += `${row.time},${row.type},${row.name}\n`;
+        });
+
+        const encodedUri = encodeURI(csvContent);
+        const link = document.createElement("a");
+        link.setAttribute("href", encodedUri);
+        link.setAttribute("download", "kuji_history.csv");
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+    }
+
+    updateUI();
+</script>
+
+</body>
+</html>
